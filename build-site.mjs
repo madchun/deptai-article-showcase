@@ -139,6 +139,96 @@ const retroComicReferences = [
   },
 ];
 
+const escapeHtml = (value) =>
+  String(value).replace(/[&<>"']/g, (char) => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;",
+  })[char]);
+
+function renderMarkdown(markdown, headingOffset = 0) {
+  const blocks = markdown.split(/\n{2,}/);
+  return blocks.map((block) => {
+    const lines = block.split("\n");
+    const firstLine = lines[0] || "";
+
+    if (firstLine.startsWith("# ")) {
+      return '<div class="source-title">' + escapeHtml(firstLine.replace(/^#\s+/, "")) + "</div>";
+    }
+
+    const headingMatch = firstLine.match(/^(#{2,4})\s+/);
+    if (headingMatch) {
+      const baseLevel = headingMatch[1].length;
+      const level = Math.min(6, baseLevel + headingOffset);
+      return `<h${level}>` + escapeHtml(firstLine.slice(headingMatch[0].length)) + `</h${level}>`;
+    }
+
+    if (lines.every((line) => /^-\s+/.test(line))) {
+      return "<ul>" + lines.map((line) => "<li>" + escapeHtml(line.replace(/^-\s+/, "")) + "</li>").join("") + "</ul>";
+    }
+
+    if (lines.every((line) => /^\d+\.\s+/.test(line))) {
+      return "<ol>" + lines.map((line) => "<li>" + escapeHtml(line.replace(/^\d+\.\s+/, "")) + "</li>").join("") + "</ol>";
+    }
+
+    return "<p>" + escapeHtml(block).replace(/\n/g, "<br />") + "</p>";
+  }).join("");
+}
+
+function articleTemplate(article) {
+  const articleId = escapeHtml(article.id);
+  const titleId = `article-title-${articleId}`;
+  return [
+    `<article class="article" id="${articleId}" aria-labelledby="${titleId}">`,
+    `<aside class="article-media" aria-label="${escapeHtml(article.platform)} images">`,
+    '<figure class="image-frame">',
+    `<img src="${escapeHtml(article.cover)}" alt="${escapeHtml(article.platform)} cover image" loading="eager" />`,
+    '<figcaption class="image-caption"><span>Cover</span><span>3:4</span></figcaption>',
+    "</figure>",
+    '<figure class="image-frame">',
+    `<img src="${escapeHtml(article.infographic)}" alt="${escapeHtml(article.platform)} infographic" loading="eager" />`,
+    '<figcaption class="image-caption"><span>Infographic</span><span>16:9</span></figcaption>',
+    "</figure>",
+    "</aside>",
+    `<section class="article-panel" aria-label="${escapeHtml(article.platform)} copywriting">`,
+    '<header class="article-top">',
+    "<div>",
+    '<div class="article-kicker">',
+    `<span class="tag">${escapeHtml(article.platform)}</span>`,
+    `<span class="tag alt">${escapeHtml(article.language)}</span>`,
+    `<span class="tag">${escapeHtml(article.badge)}</span>`,
+    "</div>",
+    `<h3 class="article-title" id="${titleId}">${escapeHtml(article.title)}</h3>`,
+    "</div>",
+    `<button class="copy-button" type="button" data-copy="${articleId}">Copy Copywriting</button>`,
+    "</header>",
+    `<div class="rendered">${renderMarkdown(article.bodyMarkdown, 2)}</div>`,
+    "<details>",
+    "<summary>Exact copywriting</summary>",
+    `<pre>${escapeHtml(article.copyMarkdown)}</pre>`,
+    "</details>",
+    "</section>",
+    "</article>",
+  ].join("");
+}
+
+const navHtml = publicArticles
+  .map((article) => `<a class="nav-pill" href="#${escapeHtml(article.id)}">${escapeHtml(article.platform)} <span>${escapeHtml(article.badge)}</span></a>`)
+  .join("");
+
+const articleListHtml = publicArticles.map(articleTemplate).join("");
+
+const retroComicListHtml = retroComicReferences
+  .map((item) => [
+    `<figure class="${item.type === "Infographic" ? "style-card wide" : "style-card"}">`,
+    `<img src="${escapeHtml(item.image)}" alt="${escapeHtml(item.article + " " + item.type + " retro comic style reference")}" loading="eager" />`,
+    `<figcaption class="image-caption"><span>${escapeHtml(item.article + " " + item.type)}</span><span>${escapeHtml(item.ratio)}</span></figcaption>`,
+    "</figure>",
+  ].join(""))
+  .join("");
+
 const html = String.raw`<!doctype html>
 <html lang="en">
   <head>
@@ -496,20 +586,26 @@ const html = String.raw`<!doctype html>
         padding: 26px clamp(18px, 4vw, 40px) 34px;
       }
 
-      .rendered h2,
-      .rendered h3 {
+      .rendered h4,
+      .rendered h5,
+      .rendered h6 {
         margin: 34px 0 12px;
         line-height: 1.15;
         letter-spacing: 0;
       }
 
-      .rendered h2 {
+      .rendered h4 {
         font-size: 1.35rem;
       }
 
-      .rendered h3 {
+      .rendered h5 {
         color: var(--accent-3);
         font-size: 1.05rem;
+      }
+
+      .rendered h6 {
+        color: var(--muted);
+        font-size: 0.95rem;
       }
 
       .rendered p {
@@ -663,24 +759,24 @@ const html = String.raw`<!doctype html>
       </section>
 
       <nav class="nav-band" aria-label="Article navigation">
-        <div class="shell nav-inner" id="nav"></div>
+        <div class="shell nav-inner" id="nav">${navHtml}</div>
       </nav>
 
-      <section class="shell" id="articles">
+      <section class="shell" id="articles" aria-labelledby="articles-heading">
         <div class="section-heading">
-          <h2>Exact copywriting with assets</h2>
+          <h2 id="articles-heading">Exact copywriting with assets</h2>
           <p>Rendered for reading, with a clean copy block available under each article.</p>
         </div>
-        <div id="article-list"></div>
+        <div id="article-list">${articleListHtml}</div>
       </section>
 
-      <section class="shell style-reference" id="retro-comic-style">
+      <section class="shell style-reference" id="retro-comic-style" aria-labelledby="retro-comic-heading">
         <div class="section-heading">
-          <h2>Retro comic style reference</h2>
+          <h2 id="retro-comic-heading">Retro comic style reference</h2>
           <p>One extra image direction for feedback, shown as a complete set across all three articles.</p>
         </div>
         <p class="style-intro">This option uses bold ink outlines, flat poster shapes, halftone texture, paper grain, and a limited aqua / coral / cream palette. It is more editorial and playful than the main style.</p>
-        <div class="style-grid" id="retro-comic-list"></div>
+        <div class="style-grid" id="retro-comic-list">${retroComicListHtml}</div>
       </section>
     </main>
 
@@ -688,104 +784,14 @@ const html = String.raw`<!doctype html>
       Built from DeptAI article drafts. Re-run <code>node build-site.mjs</code> after editing the Markdown files.
     </footer>
 
-    <script type="application/json" id="article-data">${JSON.stringify(publicArticles).replace(/</g, "\\u003c")}</script>
-    <script type="application/json" id="retro-comic-data">${JSON.stringify(retroComicReferences).replace(/</g, "\\u003c")}</script>
     <script>
-      const articles = JSON.parse(document.getElementById("article-data").textContent);
-      const retroComicReferences = JSON.parse(document.getElementById("retro-comic-data").textContent);
-
-      const escapeHtml = (value) =>
-        value.replace(/[&<>"']/g, (char) => ({
-          "&": "&amp;",
-          "<": "&lt;",
-          ">": "&gt;",
-          '"': "&quot;",
-          "'": "&#39;",
-        })[char]);
-
-      function renderMarkdown(markdown) {
-        const blocks = markdown.split(/\n{2,}/);
-        return blocks.map((block) => {
-          const lines = block.split("\n");
-          const firstLine = lines[0] || "";
-
-          if (firstLine.startsWith("# ")) {
-            return '<div class="source-title">' + escapeHtml(firstLine.replace(/^#\s+/, "")) + "</div>";
-          }
-
-          if (firstLine.startsWith("## ")) {
-            return "<h2>" + escapeHtml(firstLine.replace(/^##\s+/, "")) + "</h2>";
-          }
-
-          if (firstLine.startsWith("### ")) {
-            return "<h3>" + escapeHtml(firstLine.replace(/^###\s+/, "")) + "</h3>";
-          }
-
-          if (lines.every((line) => /^-\s+/.test(line))) {
-            return "<ul>" + lines.map((line) => "<li>" + escapeHtml(line.replace(/^-\s+/, "")) + "</li>").join("") + "</ul>";
-          }
-
-          if (lines.every((line) => /^\d+\.\s+/.test(line))) {
-            return "<ol>" + lines.map((line) => "<li>" + escapeHtml(line.replace(/^\d+\.\s+/, "")) + "</li>").join("") + "</ol>";
-          }
-
-          return "<p>" + escapeHtml(block).replace(/\n/g, "<br />") + "</p>";
-        }).join("");
-      }
-
-      function articleTemplate(article) {
-        return [
-          '<article class="article" id="' + article.id + '">',
-          '<aside class="article-media" aria-label="' + escapeHtml(article.platform) + ' images">',
-          '<figure class="image-frame">',
-          '<img src="' + article.cover + '" alt="' + escapeHtml(article.platform) + ' cover image" loading="eager" />',
-          '<figcaption class="image-caption"><span>Cover</span><span>3:4</span></figcaption>',
-          '</figure>',
-          '<figure class="image-frame">',
-          '<img src="' + article.infographic + '" alt="' + escapeHtml(article.platform) + ' infographic" loading="eager" />',
-          '<figcaption class="image-caption"><span>Infographic</span><span>16:9</span></figcaption>',
-          '</figure>',
-          '</aside>',
-          '<section class="article-panel">',
-          '<header class="article-top">',
-          '<div>',
-          '<div class="article-kicker">',
-          '<span class="tag">' + escapeHtml(article.platform) + '</span>',
-          '<span class="tag alt">' + escapeHtml(article.language) + '</span>',
-          '<span class="tag">' + escapeHtml(article.badge) + '</span>',
-          '</div>',
-          '<h2 class="article-title">' + escapeHtml(article.title) + '</h2>',
-          '</div>',
-          '<button class="copy-button" type="button" data-copy="' + article.id + '">Copy Copywriting</button>',
-          '</header>',
-          '<div class="rendered">' + renderMarkdown(article.bodyMarkdown) + '</div>',
-          '<details>',
-          '<summary>Exact copywriting</summary>',
-          '<pre>' + escapeHtml(article.copyMarkdown) + '</pre>',
-          '</details>',
-          '</section>',
-          '</article>',
-        ].join("");
-      }
-
-      document.getElementById("nav").innerHTML = articles.map((article) =>
-        '<a class="nav-pill" href="#' + article.id + '">' + escapeHtml(article.platform) + ' <span>' + escapeHtml(article.badge) + '</span></a>'
-      ).join("");
-
-      document.getElementById("article-list").innerHTML = articles.map(articleTemplate).join("");
-      document.getElementById("retro-comic-list").innerHTML = retroComicReferences.map((item) => [
-        '<figure class="style-card ' + (item.type === "Infographic" ? "wide" : "") + '">',
-        '<img src="' + item.image + '" alt="' + escapeHtml(item.article + " " + item.type + " retro comic style reference") + '" loading="eager" />',
-        '<figcaption class="image-caption"><span>' + escapeHtml(item.article + " " + item.type) + '</span><span>' + escapeHtml(item.ratio) + '</span></figcaption>',
-        '</figure>',
-      ].join("")).join("");
-
       document.addEventListener("click", async (event) => {
         const button = event.target.closest("[data-copy]");
         if (!button) return;
-        const article = articles.find((item) => item.id === button.dataset.copy);
-        if (!article) return;
-        await navigator.clipboard.writeText(article.copyMarkdown);
+        const panel = button.closest(".article-panel");
+        const pre = panel ? panel.querySelector("pre") : null;
+        if (!pre) return;
+        await navigator.clipboard.writeText(pre.textContent || "");
         const originalText = button.textContent;
         button.textContent = "Copied";
         window.setTimeout(() => {
