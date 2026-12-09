@@ -1,0 +1,13 @@
+{
+  "name": "deptai-article-showcase",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build-site.mjs",
+    "test": "node test-build.mjs"
+  },
+  "dependencies": {
+    "sharp": "^0.34.2"
+  }
+}
