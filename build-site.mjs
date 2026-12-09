@@ -1,8 +1,97 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import sharp from "sharp";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+const OPTIMIZED_DIR = "graphics-optimized";
+const RESPONSIVE_WIDTHS = {
+  "3:4": [400, 800],
+  "16:9": [400, 800, 1400],
+};
+const IMAGE_QUALITY = {
+  avif: { quality: 58, effort: 4 },
+  webp: { quality: 82, effort: 4 },
+  jpeg: { quality: 82, mozjpeg: true },
+};
+
+const processedImages = new Map();
+
+async function buildResponsiveImage(relativeSourcePath, ratio) {
+  if (processedImages.has(relativeSourcePath)) {
+    return processedImages.get(relativeSourcePath);
+  }
+
+  const widths = RESPONSIVE_WIDTHS[ratio];
+  if (!widths) {
+    throw new Error(`Unsupported aspect ratio "${ratio}" for ${relativeSourcePath}`);
+  }
+
+  const sourceAbsPath = path.join(__dirname, relativeSourcePath);
+  const parsed = path.posix.parse(relativeSourcePath);
+  const outputSubDir = path.join(__dirname, OPTIMIZED_DIR, parsed.dir);
+  fs.mkdirSync(outputSubDir, { recursive: true });
+
+  const avifEntries = [];
+  const webpEntries = [];
+  const fallbackEntries = [];
+  let fallbackSrc = "";
+  let fallbackWidth = 0;
+  let fallbackHeight = 0;
+
+  for (const width of widths) {
+    const baseName = `${parsed.name}-${width}w`;
+    const resized = sharp(sourceAbsPath).resize({ width, withoutEnlargement: true });
+
+    const avifRel = path.posix.join(OPTIMIZED_DIR, parsed.dir, `${baseName}.avif`);
+    const webpRel = path.posix.join(OPTIMIZED_DIR, parsed.dir, `${baseName}.webp`);
+    const jpegRel = path.posix.join(OPTIMIZED_DIR, parsed.dir, `${baseName}.jpg`);
+
+    const [, , jpegInfo] = await Promise.all([
+      resized.clone().avif(IMAGE_QUALITY.avif).toFile(path.join(__dirname, avifRel)),
+      resized.clone().webp(IMAGE_QUALITY.webp).toFile(path.join(__dirname, webpRel)),
+      resized
+        .clone()
+        .flatten({ background: "#ffffff" })
+        .jpeg(IMAGE_QUALITY.jpeg)
+        .toFile(path.join(__dirname, jpegRel)),
+    ]);
+
+    avifEntries.push(`${avifRel} ${jpegInfo.width}w`);
+    webpEntries.push(`${webpRel} ${jpegInfo.width}w`);
+    fallbackEntries.push(`${jpegRel} ${jpegInfo.width}w`);
+
+    if (width === 800 || !fallbackSrc) {
+      fallbackSrc = jpegRel;
+      fallbackWidth = jpegInfo.width;
+      fallbackHeight = jpegInfo.height;
+    }
+  }
+
+  const asset = {
+    width: fallbackWidth,
+    height: fallbackHeight,
+    src: fallbackSrc,
+    avifSrcset: avifEntries.join(", "),
+    webpSrcset: webpEntries.join(", "),
+    fallbackSrcset: fallbackEntries.join(", "),
+  };
+
+  processedImages.set(relativeSourcePath, asset);
+  return asset;
+}
+
+function renderPictureMarkup(asset, { alt = "", sizes, loading } = {}) {
+  const loadingAttr = loading ? ` loading="${loading}"` : "";
+  return [
+    "<picture>",
+    `<source type="image/avif" srcset="${asset.avifSrcset}" sizes="${sizes}" />`,
+    `<source type="image/webp" srcset="${asset.webpSrcset}" sizes="${sizes}" />`,
+    `<img src="${asset.src}" srcset="${asset.fallbackSrcset}" sizes="${sizes}" width="${asset.width}" height="${asset.height}" alt="${alt}"${loadingAttr} />`,
+    "</picture>",
+  ].join("");
+}
 
 function splitBlocks(markdown) {
   return markdown.trim().split(/\n{2,}/);
@@ -92,7 +181,19 @@ const articles = [
   };
 });
 
-const publicArticles = articles.map(({ source, ...article }) => article);
+const publicArticles = await Promise.all(
+  articles.map(async ({ source, cover, infographic, ...article }) => ({
+    ...article,
+    cover: await buildResponsiveImage(cover, "3:4"),
+    infographic: await buildResponsiveImage(infographic, "16:9"),
+  })),
+);
+
+const heroImages = {
+  secondary: await buildResponsiveImage("graphics/02-xueqiu-cover.png", "3:4"),
+  primary: await buildResponsiveImage("graphics/01-reddit-cover.png", "3:4"),
+  tertiary: await buildResponsiveImage("graphics/03-x-infographic.png", "16:9"),
+};
 
 const retroComicReferences = [
   {
@@ -138,6 +239,13 @@ const retroComicReferences = [
     image: "graphics-aigym-style/03-x-infographic.png",
   },
 ];
+
+const publicRetroComicReferences = await Promise.all(
+  retroComicReferences.map(async ({ image, ...item }) => ({
+    ...item,
+    image: await buildResponsiveImage(image, item.ratio),
+  })),
+);
 
 const html = String.raw`<!doctype html>
 <html lang="en">
@@ -257,6 +365,12 @@ const html = String.raw`<!doctype html>
         border-radius: 8px;
         background: #fff;
         box-shadow: var(--shadow);
+      }
+
+      .cover-card picture {
+        display: block;
+        width: 100%;
+        height: 100%;
       }
 
       .cover-card img {
@@ -379,6 +493,10 @@ const html = String.raw`<!doctype html>
         box-shadow: 0 12px 45px rgba(23, 32, 42, 0.10);
       }
 
+      .image-frame picture {
+        display: block;
+      }
+
       .image-frame img {
         display: block;
         width: 100%;
@@ -419,6 +537,10 @@ const html = String.raw`<!doctype html>
         border-radius: 8px;
         background: #fff;
         box-shadow: 0 12px 42px rgba(23, 32, 42, 0.09);
+      }
+
+      .style-card picture {
+        display: block;
       }
 
       .style-card img {
@@ -655,9 +777,9 @@ const html = String.raw`<!doctype html>
         </div>
         <div class="hero-media" aria-hidden="true">
           <div class="cover-stack">
-            <figure class="cover-card secondary"><img src="graphics/02-xueqiu-cover.png" alt="" /></figure>
-            <figure class="cover-card primary"><img src="graphics/01-reddit-cover.png" alt="" /></figure>
-            <figure class="cover-card tertiary"><img src="graphics/03-x-infographic.png" alt="" /></figure>
+            <figure class="cover-card secondary">${renderPictureMarkup(heroImages.secondary, { alt: "", sizes: "(max-width: 640px) 49vw, 255px" })}</figure>
+            <figure class="cover-card primary">${renderPictureMarkup(heroImages.primary, { alt: "", sizes: "(max-width: 640px) 64vw, 333px" })}</figure>
+            <figure class="cover-card tertiary">${renderPictureMarkup(heroImages.tertiary, { alt: "", sizes: "(max-width: 640px) 53vw, 276px" })}</figure>
           </div>
         </div>
       </section>
@@ -689,7 +811,7 @@ const html = String.raw`<!doctype html>
     </footer>
 
     <script type="application/json" id="article-data">${JSON.stringify(publicArticles).replace(/</g, "\\u003c")}</script>
-    <script type="application/json" id="retro-comic-data">${JSON.stringify(retroComicReferences).replace(/</g, "\\u003c")}</script>
+    <script type="application/json" id="retro-comic-data">${JSON.stringify(publicRetroComicReferences).replace(/</g, "\\u003c")}</script>
     <script>
       const articles = JSON.parse(document.getElementById("article-data").textContent);
       const retroComicReferences = JSON.parse(document.getElementById("retro-comic-data").textContent);
@@ -733,16 +855,27 @@ const html = String.raw`<!doctype html>
         }).join("");
       }
 
+      function renderPicture(asset, alt, sizes, loading) {
+        const loadingAttr = loading ? ' loading="' + loading + '"' : "";
+        return [
+          "<picture>",
+          '<source type="image/avif" srcset="' + asset.avifSrcset + '" sizes="' + sizes + '" />',
+          '<source type="image/webp" srcset="' + asset.webpSrcset + '" sizes="' + sizes + '" />',
+          '<img src="' + asset.src + '" srcset="' + asset.fallbackSrcset + '" sizes="' + sizes + '" width="' + asset.width + '" height="' + asset.height + '" alt="' + escapeHtml(alt) + '"' + loadingAttr + " />",
+          "</picture>",
+        ].join("");
+      }
+
       function articleTemplate(article) {
         return [
           '<article class="article" id="' + article.id + '">',
           '<aside class="article-media" aria-label="' + escapeHtml(article.platform) + ' images">',
           '<figure class="image-frame">',
-          '<img src="' + article.cover + '" alt="' + escapeHtml(article.platform) + ' cover image" loading="eager" />',
+          renderPicture(article.cover, article.platform + " cover image", "(max-width: 640px) calc(100vw - 22px), (max-width: 900px) 42vw, 463px", "eager"),
           '<figcaption class="image-caption"><span>Cover</span><span>3:4</span></figcaption>',
           '</figure>',
           '<figure class="image-frame">',
-          '<img src="' + article.infographic + '" alt="' + escapeHtml(article.platform) + ' infographic" loading="eager" />',
+          renderPicture(article.infographic, article.platform + " infographic", "(max-width: 640px) calc(100vw - 22px), (max-width: 900px) 56vw, 463px", "eager"),
           '<figcaption class="image-caption"><span>Infographic</span><span>16:9</span></figcaption>',
           '</figure>',
           '</aside>',
@@ -773,12 +906,18 @@ const html = String.raw`<!doctype html>
       ).join("");
 
       document.getElementById("article-list").innerHTML = articles.map(articleTemplate).join("");
-      document.getElementById("retro-comic-list").innerHTML = retroComicReferences.map((item) => [
-        '<figure class="style-card ' + (item.type === "Infographic" ? "wide" : "") + '">',
-        '<img src="' + item.image + '" alt="' + escapeHtml(item.article + " " + item.type + " retro comic style reference") + '" loading="eager" />',
-        '<figcaption class="image-caption"><span>' + escapeHtml(item.article + " " + item.type) + '</span><span>' + escapeHtml(item.ratio) + '</span></figcaption>',
-        '</figure>',
-      ].join("")).join("");
+      document.getElementById("retro-comic-list").innerHTML = retroComicReferences.map((item) => {
+        const isWide = item.type === "Infographic";
+        const sizes = isWide
+          ? "(max-width: 640px) calc(100vw - 22px), (max-width: 900px) calc(50vw - 24px), 782px"
+          : "(max-width: 640px) calc(100vw - 22px), (max-width: 900px) calc(50vw - 24px), 383px";
+        return [
+          '<figure class="style-card ' + (isWide ? "wide" : "") + '">',
+          renderPicture(item.image, item.article + " " + item.type + " retro comic style reference", sizes, "eager"),
+          '<figcaption class="image-caption"><span>' + escapeHtml(item.article + " " + item.type) + '</span><span>' + escapeHtml(item.ratio) + '</span></figcaption>',
+          '</figure>',
+        ].join("");
+      }).join("");
 
       document.addEventListener("click", async (event) => {
         const button = event.target.closest("[data-copy]");
